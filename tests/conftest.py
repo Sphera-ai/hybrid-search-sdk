@@ -4,8 +4,8 @@ import logging
 from random import randint
 
 import pytest
-from hybridsearch import EmbeddingModel, HybridSearch
 
+from hybridsearch import EmbeddingModel, HybridSearch
 from tests.demo_docs import DEMO_DOCS, ingest_documents
 
 """

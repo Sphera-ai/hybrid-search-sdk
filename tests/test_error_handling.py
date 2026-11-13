@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 
-import hybridsearch.hybridsearch as hs_module
 import pytest
+
+import hybridsearch.hybridsearch as hs_module
 from hybridsearch import HybridSearch
 from hybridsearch.exceptions import ServerError
 

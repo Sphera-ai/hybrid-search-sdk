@@ -510,6 +510,7 @@ class HybridSearch:
         rerank: bool = False,
         rerank_model: ReRankModel = ReRankModel.BGE_RERANKER_LARGE,
         filters: list[Filter] | None = None,
+        include_sections: bool = False,
     ):
         """This function performs a semantic search on the specified collection.
 
@@ -520,6 +521,8 @@ class HybridSearch:
             rerank (bool, optional): If True, rerank the results. Defaults to False.
             rerank_model (ReRankModel): Model to rerank the results. Defaults to ReRankModel.BGE_RERANKER_LARGE.
             filters (list[Filter], optional): List of filters to apply. Defaults to None.
+            include_sections (bool, optional): If True, include the section parents
+                (chunk_level=1) of tree-ready collections in the results. Defaults to False.
 
         Returns:
             json: response
@@ -534,6 +537,7 @@ class HybridSearch:
                     "num_results": num_results,
                     "rerank": rerank,
                     "rerank_model": rerank_model.value,
+                    "include_sections": include_sections,
                 },
             )
         else:
@@ -546,6 +550,7 @@ class HybridSearch:
                     "num_results": num_results,
                     "rerank": rerank,
                     "rerank_model": rerank_model.value,
+                    "include_sections": include_sections,
                 },
                 json=[f.model_dump() for f in filters],
             )
@@ -577,6 +582,7 @@ class HybridSearch:
         rerank: bool = False,
         rerank_model: ReRankModel = ReRankModel.BGE_RERANKER_LARGE,
         filters: list[Filter] | None = None,
+        include_sections: bool = False,
     ):
         """This function performs a hybrid search on the collection, combining semantic search and full text search
         on a field or fields choose by the user
@@ -589,6 +595,8 @@ class HybridSearch:
             rerank (bool, optional): If True, rerank the results. Defaults to False.
             rerank_model (ReRankModel): Model to rerank the results. Defaults to ReRankModel.BGE_RERANKER_LARGE.
             filters (list[Filter], optional): List of filters to apply. Defaults to None.
+            include_sections (bool, optional): If True, include the section parents
+                (chunk_level=1) of tree-ready collections in the results. Defaults to False.
 
         Returns:
             response: json
@@ -604,6 +612,7 @@ class HybridSearch:
                     "search_field": ft_search_field,
                     "rerank": rerank,
                     "rerank_model": rerank_model.value,
+                    "include_sections": include_sections,
                 },
             )
         else:
@@ -617,6 +626,7 @@ class HybridSearch:
                     "search_field": ft_search_field,
                     "rerank": rerank,
                     "rerank_model": rerank_model.value,
+                    "include_sections": include_sections,
                 },
                 json=[f.model_dump() for f in filters],
             )

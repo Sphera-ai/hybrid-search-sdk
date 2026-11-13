@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from hybridsearch import EmbeddingModel, ReRankModel
 
+from hybridsearch import EmbeddingModel, ReRankModel
 from tests.demo_docs import ingest_documents
 
 """
@@ -51,7 +51,7 @@ def test_hybrid_search_basket(collection_factory, hs, model_name):
     English-only models queried in Italian), and proves flaky run-to-run.
     """
     collection_names = [collection_factory(model_name=model_name) for _ in range(3)]
-
+    print("ASASAS")
     ingest_documents(
         hs, collection_names[0], ["test_drawio", "test_file_yugioh", "test_file_md_3"]
     )
@@ -66,6 +66,6 @@ def test_hybrid_search_basket(collection_factory, hs, model_name):
         rerank=True,
         rerank_model=ReRankModel.BGE_RERANKER_LARGE,
     )
-
+    print("oicd")
     found_documents = [d["document"]["file_id"] for d in res]
     assert "test_basket" in found_documents

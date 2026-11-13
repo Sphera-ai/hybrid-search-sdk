@@ -1,0 +1,47 @@
+[
+  {
+    "query": "come si tiene il punteggio in una partita di tennis",
+    "file_id": "test_tennis",
+    "section_hint": null
+  },
+  {
+    "query": "quando si assegna il tie-break nel tennis",
+    "file_id": "test_tennis",
+    "section_hint": null
+  },
+  {
+    "query": "quali sono i fondamentali del gioco nella pallacanestro",
+    "file_id": "test_basket",
+    "section_hint": null
+  },
+  {
+    "query": "storia e origini della pallacanestro",
+    "file_id": "test_basket",
+    "section_hint": null
+  },
+  {
+    "query": "come si gioca a hockey su ghiaccio e quali sono le regole principali",
+    "file_id": "test_hockey",
+    "section_hint": null
+  },
+  {
+    "query": "storia dell'hockey su ghiaccio e diffusione in Europa",
+    "file_id": "test_hockey",
+    "section_hint": null
+  },
+  {
+    "query": "storia dei videogiochi dagli anni settanta in poi",
+    "file_id": "test_videogames",
+    "section_hint": null
+  },
+  {
+    "query": "evolution of video game consoles and home computers",
+    "file_id": "test_videogames",
+    "section_hint": null
+  },
+  {
+    "query": "ricette di dolci tradizionali con marmellata e biscotti",
+    "file_id": "test_file_dolci",
+    "section_hint": null
+  }
+]

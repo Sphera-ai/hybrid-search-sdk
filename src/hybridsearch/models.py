@@ -57,6 +57,10 @@ class Preprocessing(BaseModel):
         "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     )
     semantic_thr_std: float = 1.0
+    # two-level chunk tree: when True, chunks are grouped into section
+    # parents (section_window chunks per parent) indexed alongside them
+    build_tree: bool = False
+    section_window: int = 3
 
 
 class DocumentInformations(BaseModel):
@@ -195,6 +199,8 @@ class Operator(str, Enum):
     PREFIX = "PREFIX"
     CONTAINS = "CONTAINS"
     NOT_CONTAINS = "NOT_CONTAINS"
+    # Typesense exact match on strings, for tree fields like parent_chunk_id
+    MATCH = ":="
 
     class Config:
         use_enum_values = True

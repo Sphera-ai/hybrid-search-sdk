@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+
 from hybridsearch import (
     Document,
     DocumentInformations,
@@ -12,7 +13,6 @@ from hybridsearch import (
     ReRankModel,
 )
 from hybridsearch.exceptions import InvalidRequest
-
 from tests.demo_docs import DEMO_DOCS, ingest_documents
 
 """
