@@ -41,15 +41,11 @@ def make_children(
     ]
 
 
-def raw_clause(
-    question, *, answers=None, impossible=False, span=None
-):
+def raw_clause(question, *, answers=None, impossible=False, span=None):
     return {
         "question": question,
         "id": "title__clause-type",
-        "answers": (
-            [{"text": span, "answer_start": 0}] if span else (answers or [])
-        ),
+        "answers": ([{"text": span, "answer_start": 0}] if span else (answers or [])),
         "is_impossible": impossible,
     }
 
@@ -251,8 +247,7 @@ def test_load_cuad_docs_is_deterministic_per_seed(tmp_path, monkeypatch):
             {
                 "version": "aok_v1.0",
                 "data": [
-                    raw_contract(title=f"Contract {index:02d}")
-                    for index in range(6)
+                    raw_contract(title=f"Contract {index:02d}") for index in range(6)
                 ],
             }
         ),
@@ -383,7 +378,9 @@ def test_build_cuad_queries_ordering_gold_and_stats():
     assert gold.file_id == "acme"
     assert gold.target_chunk_key is None
     assert gold.target_section_id is None
-    assert gold.relevant_child_keys == [canonical_key("acme", "gold evidence text lives here")]
+    assert gold.relevant_child_keys == [
+        canonical_key("acme", "gold evidence text lives here")
+    ]
     assert gold.gold_parent_ids == ["acme_p0"]
     # present without gold: kept in the set with empty gold
     no_gold = by_id["cuad-acme-1"]
@@ -501,7 +498,9 @@ def test_gold_coverage_lines_dataset_titles_and_notes():
     assert "CUAD v1 (The Atticus Project, MIT license)" in text
 
     # empty gold coverage (demo runs) renders nothing
-    assert _gold_coverage_lines({"meta": {"dataset": "demo"}, "gold_coverage": {}}) == []
+    assert (
+        _gold_coverage_lines({"meta": {"dataset": "demo"}, "gold_coverage": {}}) == []
+    )
 
 
 def test_gold_coverage_lines_default_title_for_legacy_reports():

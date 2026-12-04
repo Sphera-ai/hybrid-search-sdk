@@ -254,9 +254,7 @@ def _sample_contract_ids(
     return sorted(rng.sample(contract_ids, n_contracts))
 
 
-def load_cuad_contracts(
-    n_contracts: int, seed: int
-) -> tuple[list[CuadContract], bool]:
+def load_cuad_contracts(n_contracts: int, seed: int) -> tuple[list[CuadContract], bool]:
     """Parsed canonical contracts for the seeded sample; contracts
     without present clauses stay in (distractors for retrieval)."""
     path, cache_hit = download_cuad_json()
@@ -276,9 +274,7 @@ def contract_to_corpus_doc(
 ) -> CorpusDoc:
     """Deterministic full text (title + contract text joined by blank
     lines) as a plain-text data: URI document."""
-    full_text = "\n\n".join(
-        part for part in (contract.title, contract.text) if part
-    )
+    full_text = "\n\n".join(part for part in (contract.title, contract.text) if part)
     data = full_text.encode("utf-8")
     return CorpusDoc(
         file_id=contract.contract_id,
@@ -303,6 +299,127 @@ def load_cuad_docs(n_contracts: int, seed: int) -> tuple[list[CorpusDoc], list[s
 
 
 # -- pure gold mapping (no I/O, unit-testable) -----------------------------
+
+
+# Natural-language phrasing of every CUAD v1 clause type (the type is the
+# quoted string inside the fixed template). Used by the cuad-natural
+# dataset variant: the template is a lawyer instruction repeated verbatim
+# for all contracts, while these are the questions a reviewer would ask.
+_CLAUSE_TYPE_RE = re.compile(r'related to "([^"]+)"')
+
+_CLAUSE_NATURAL_QUESTIONS: dict[str, str] = {
+    "Affiliate License-Licensee": (
+        "What licenses does this agreement grant to a party's affiliates?"
+    ),
+    "Affiliate License-Licensor": (
+        "What licenses are granted through a party's affiliates under this agreement?"
+    ),
+    "Agreement Date": "On what date was this agreement entered into?",
+    "Anti-Assignment": (
+        "How does this agreement restrict assigning it to someone else?"
+    ),
+    "Audit Rights": (
+        "What rights to audit the other party's records does this agreement grant?"
+    ),
+    "Cap On Liability": (
+        "What limit on how much one party owes the other does this agreement set?"
+    ),
+    "Change Of Control": (
+        "What happens to this agreement when ownership or control of a party changes?"
+    ),
+    "Competitive Restriction Exception": (
+        "What exceptions to the non-compete restrictions does this agreement allow?"
+    ),
+    "Covenant Not To Sue": (
+        "What promises does this agreement contain about not suing the other party?"
+    ),
+    "Document Name": "What is this document called?",
+    "Effective Date": "When does this agreement become effective?",
+    "Exclusivity": "What exclusivity obligations does this agreement impose?",
+    "Expiration Date": "When does this agreement expire?",
+    "Governing Law": "Whose laws govern this agreement?",
+    "Insurance": "What insurance must a party carry under this agreement?",
+    "Ip Ownership Assignment": (
+        "How does this agreement assign ownership of intellectual property?"
+    ),
+    "Irrevocable Or Perpetual License": (
+        "Which licenses under this agreement are irrevocable or perpetual?"
+    ),
+    "Joint Ip Ownership": (
+        "What intellectual property do the parties own jointly under this agreement?"
+    ),
+    "License Grant": "What licenses does this agreement grant?",
+    "Liquidated Damages": (
+        "What fixed or liquidated damages does this agreement provide for?"
+    ),
+    "Minimum Commitment": (
+        "What minimum quantities or spend does this agreement commit a party to?"
+    ),
+    "Most Favored Nation": (
+        "What most-favored-nation treatment does this agreement promise?"
+    ),
+    "No-Solicit Of Customers": (
+        "How does this agreement restrict soliciting the other party's customers?"
+    ),
+    "No-Solicit Of Employees": (
+        "How does this agreement restrict soliciting the other party's employees?"
+    ),
+    "Non-Compete": "What competing activities does this agreement prohibit?",
+    "Non-Disparagement": (
+        "What does this agreement say about speaking badly of the other party?"
+    ),
+    "Non-Transferable License": (
+        "Which licenses under this agreement cannot be transferred?"
+    ),
+    "Notice Period To Terminate Renewal": (
+        "How much notice is needed to stop this agreement from renewing?"
+    ),
+    "Parties": "Who are the parties signing this agreement?",
+    "Post-Termination Services": "What services continue after this agreement ends?",
+    "Price Restrictions": "How does this agreement restrict prices?",
+    "Renewal Term": "How does this agreement renew after its initial term?",
+    "Revenue/Profit Sharing": (
+        "How do the parties share revenue or profits under this agreement?"
+    ),
+    "Rofr/Rofo/Rofn": (
+        "What rights of first refusal, offer or negotiation does this agreement grant?"
+    ),
+    "Source Code Escrow": (
+        "What source code escrow arrangements does this agreement make?"
+    ),
+    "Termination For Convenience": (
+        "When can a party terminate this agreement just because it wants to?"
+    ),
+    "Third Party Beneficiary": (
+        "Who benefits from this agreement without being a party to it?"
+    ),
+    "Uncapped Liability": (
+        "What money damages under this agreement have no upper limit?"
+    ),
+    "Unlimited/All-You-Can-Eat-License": (
+        "What unlimited usage licenses does this agreement grant?"
+    ),
+    "Volume Restriction": (
+        "What limits on sales volume or quantity does this agreement impose?"
+    ),
+    "Warranty Duration": "How long do the warranties in this agreement last?",
+}
+
+
+def natural_query(question: str) -> str:
+    """Rewrite the fixed clause-type template as a natural question.
+
+    The clause type is the quoted string of the template; unknown types
+    keep a natural phrasing with the type inline (defensive: the dataset
+    is frozen at 41 known types)."""
+    match = _CLAUSE_TYPE_RE.search(question or "")
+    if not match:
+        return question
+    clause_type = match.group(1)
+    natural = _CLAUSE_NATURAL_QUESTIONS.get(clause_type)
+    if natural is None:
+        natural = f'What parts of this contract relate to "{clause_type}"?'
+    return natural
 
 
 def gold_chunks_for_clause(
@@ -335,6 +452,7 @@ def build_cuad_queries(
     parents_by_file: dict[str, list[ExportedParent]] | None = None,
     *,
     include_absent: bool = False,
+    natural_queries: bool = False,
 ) -> tuple[list[ProxyQuery], dict]:
     """Deterministic query set (contract_id, clause_idx order) with
     evidence-level gold; absent clauses ("None") are skipped unless
@@ -342,9 +460,10 @@ def build_cuad_queries(
     their gold is empty). Returns (queries, gold_coverage stats).
 
     The query text is the pure clause-type template, without any
-    enrichment. Parent ids come from the children's export links;
-    parents_by_file is accepted for signature symmetry with the demo
-    query builder."""
+    enrichment; with ``natural_queries`` the template is rewritten as the
+    natural-language question of that clause type (cuad-natural variant).
+    Parent ids come from the children's export links; parents_by_file is
+    accepted for signature symmetry with the demo query builder."""
     queries: list[ProxyQuery] = []
     stats: dict = {
         "n_contracts": len(contracts),
@@ -362,6 +481,9 @@ def build_cuad_queries(
         for clause in sorted(contract.clauses, key=lambda item: item.clause_idx):
             stats["n_clauses_total"] += 1
             query_id = f"cuad-{contract.contract_id}-{clause.clause_idx}"
+            query_text = (
+                natural_query(clause.question) if natural_queries else clause.question
+            )
             if not clause.present:
                 if not include_absent:
                     stats["n_absent_excluded"] += 1
@@ -371,7 +493,7 @@ def build_cuad_queries(
                     ProxyQuery(
                         query_id=query_id,
                         tier=TIER_CUAD,
-                        query=clause.question,
+                        query=query_text,
                         file_id=contract.contract_id,
                         target_chunk_key=None,
                         target_section_id=None,
@@ -398,7 +520,7 @@ def build_cuad_queries(
                 ProxyQuery(
                     query_id=query_id,
                     tier=TIER_CUAD,
-                    query=clause.question,
+                    query=query_text,
                     file_id=contract.contract_id,
                     target_chunk_key=None,
                     target_section_id=None,

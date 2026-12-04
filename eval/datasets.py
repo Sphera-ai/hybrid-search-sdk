@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Callable
 
 from eval.corpus import CorpusDoc, load_corpus
 from eval.cuad import build_cuad_queries, load_cuad_contracts, load_cuad_docs
-from eval.metrics import TIER_CUAD, TIER_QASPER
+from eval.metrics import TIER_CUAD, TIER_QASPER, TIER_TECHQA
 from eval.qasper import build_qasper_queries, load_qasper_docs, load_qasper_papers
 from eval.queryset import (
     ExportedChild,
@@ -13,6 +13,11 @@ from eval.queryset import (
     ProxyQuery,
     build_query_set,
     load_golden,
+)
+from eval.techqa import (
+    build_techqa_queries,
+    load_techqa_docs,
+    load_techqa_docs_contracts,
 )
 
 if TYPE_CHECKING:
@@ -31,6 +36,8 @@ same functions with the same arguments as before the registry.
 DATASET_DEMO = "demo"
 DATASET_QASPER = "qasper"
 DATASET_CUAD = "cuad"
+DATASET_CUAD_NATURAL = "cuad-natural"
+DATASET_TECHQA = "techqa"
 
 
 @dataclass(frozen=True)
@@ -111,6 +118,36 @@ def _build_cuad_queries(
     )
 
 
+def _build_cuad_natural_queries(
+    runner: Runner,
+    children_by_file: dict[str, list[ExportedChild]],
+    parents_by_file: dict[str, list[ExportedParent]],
+) -> tuple[list[ProxyQuery], dict]:
+    contracts, _ = load_cuad_contracts(runner.cuad_contracts, runner.seed)
+    return build_cuad_queries(
+        contracts,
+        children_by_file,
+        parents_by_file,
+        include_absent=runner.cuad_include_absent,
+        natural_queries=True,
+    )
+
+
+def _load_techqa_docs(runner: Runner) -> tuple[list[CorpusDoc], list[str]]:
+    return load_techqa_docs(runner.techqa_docs, runner.seed, offset=runner.techqa_doc_offset)
+
+
+def _build_techqa_queries(
+    runner: Runner,
+    children_by_file: dict[str, list[ExportedChild]],
+    parents_by_file: dict[str, list[ExportedParent]],
+) -> tuple[list[ProxyQuery], dict]:
+    docs, _ = load_techqa_docs_contracts(
+        runner.techqa_docs, runner.seed, offset=runner.techqa_doc_offset
+    )
+    return build_techqa_queries(docs, children_by_file, parents_by_file)
+
+
 DATASETS: dict[str, DatasetSpec] = {
     DATASET_DEMO: DatasetSpec(
         name=DATASET_DEMO,
@@ -128,8 +165,7 @@ DATASETS: dict[str, DatasetSpec] = {
         sample_arg="--qasper-papers",
         include_absent_arg="--qasper-include-unanswerable",
         corpus_reason=(
-            "the corpus is the seeded sample of Qasper dev papers "
-            "(--qasper-papers)"
+            "the corpus is the seeded sample of Qasper dev papers (--qasper-papers)"
         ),
         queries_note=(
             "the query set holds every answerable question of the sampled papers"
@@ -144,11 +180,41 @@ DATASETS: dict[str, DatasetSpec] = {
         sample_arg="--cuad-contracts",
         include_absent_arg="--cuad-include-absent",
         corpus_reason=(
-            "the corpus is the seeded sample of CUAD v1 contracts "
-            "(--cuad-contracts)"
+            "the corpus is the seeded sample of CUAD v1 contracts (--cuad-contracts)"
         ),
         queries_note=(
             "the query set holds every present clause type of the sampled contracts"
+        ),
+    ),
+    DATASET_CUAD_NATURAL: DatasetSpec(
+        name=DATASET_CUAD_NATURAL,
+        tier=TIER_CUAD,
+        default_out="out/cuad-natural",
+        load_docs=_load_cuad_docs,
+        build_queries=_build_cuad_natural_queries,
+        sample_arg="--cuad-contracts",
+        include_absent_arg="--cuad-include-absent",
+        corpus_reason=(
+            "the corpus is the seeded sample of CUAD v1 contracts (--cuad-contracts)"
+        ),
+        queries_note=(
+            "the query set holds every present clause type of the sampled "
+            "contracts, phrased as natural questions instead of the fixed "
+            "clause-type template"
+        ),
+    ),
+    DATASET_TECHQA: DatasetSpec(
+        name=DATASET_TECHQA,
+        tier=TIER_TECHQA,
+        default_out="out/techqa",
+        load_docs=_load_techqa_docs,
+        build_queries=_build_techqa_queries,
+        sample_arg="--techqa-docs",
+        corpus_reason=(
+            "the corpus is the seeded sample of the TechQA corpus (--techqa-docs)"
+        ),
+        queries_note=(
+            "the query set holds every answerable question of the sampled documents"
         ),
     ),
 }

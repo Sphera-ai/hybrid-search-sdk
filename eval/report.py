@@ -14,6 +14,7 @@ from eval.metrics import (
     TIER_GOLDEN,
     TIER_QASPER,
     TIER_SECTION,
+    TIER_TECHQA,
 )
 from eval.runner import RunResult
 
@@ -33,6 +34,7 @@ _TIER_TITLES = {
     TIER_SECTION: "section (children of parent)",
     TIER_QASPER: "qasper (gold evidence)",
     TIER_CUAD: "cuad (gold evidence)",
+    TIER_TECHQA: "techqa (gold evidence)",
 }
 
 # display rows: (tier, metric key) shown in the quality table in this order
@@ -40,6 +42,9 @@ _QUALITY_ROWS = [
     (TIER_CHUNK, "hit"),
     (TIER_CHUNK, "mrr"),
     (TIER_CHUNK, "ndcg"),
+    (TIER_CHUNK, "hit_answer_ready"),
+    (TIER_CHUNK, "mrr_answer_ready"),
+    (TIER_CHUNK, "hit_doc_routed"),
     (TIER_GOLDEN, "hit"),
     (TIER_GOLDEN, "mrr"),
     (TIER_SECTION, "precision"),
@@ -61,6 +66,13 @@ _QUALITY_ROWS = [
     (TIER_CUAD, "coverage"),
     (TIER_CUAD, "expansion"),
     (TIER_CUAD, "direct"),
+    (TIER_TECHQA, "hit"),
+    (TIER_TECHQA, "mrr"),
+    (TIER_TECHQA, "ndcg"),
+    (TIER_TECHQA, "precision"),
+    (TIER_TECHQA, "coverage"),
+    (TIER_TECHQA, "expansion"),
+    (TIER_TECHQA, "direct"),
 ]
 
 _METRIC_TITLES = {
@@ -71,6 +83,9 @@ _METRIC_TITLES = {
     "coverage": "SectionCoverage@k",
     "expansion": "SectionHitExpansion@k",
     "direct": "SectionHitDirect@k",
+    "hit_answer_ready": "Hit@k (answer-ready)",
+    "mrr_answer_ready": "MRR@k (answer-ready)",
+    "hit_doc_routed": "Hit@k (doc-routed)",
 }
 
 # per-dataset note appended to the cost notes (the gold-relevance rule
@@ -90,7 +105,69 @@ DATASET_COST_NOTES = {
         "normalization, else token-level overlap >= 0.5 (English legal "
         "domain: SEC filings contracts, 41 clause types)"
     ),
+    "cuad-natural": (
+        "cuad-natural gold chunks: same contract sample, spans and gold "
+        "mapping as cuad, with each clause-type template rewritten as a "
+        "natural-language question (query phrasing variant only)"
+    ),
+    "techqa": (
+        "techqa gold chunks: verbatim answer span of each answerable "
+        "support-forum question; a chunk is gold on containment after "
+        "whitespace/case normalization, else token-level overlap >= 0.5 "
+        "(enterprise IT domain: IBM support technotes, English)"
+    ),
 }
+
+# appended to the cost notes when --with-summary is active
+WITH_SUMMARY_COST_NOTE = (
+    "with-summary: one extra LLM call per document for the summary "
+    "(model reused from --contextual config, temperature 0), cached on "
+    "disk by sha1(file); independent of the contextual flag; the entry "
+    "is indexed as a regular searchable document in both collections"
+)
+
+# appended to the cost notes when --with-questions is active
+WITH_QUESTIONS_COST_NOTE = (
+    "with-questions: one extra LLM call per document for the synthetic "
+    "questions (inverse-HyDE; model reused from --contextual config, "
+    "temperature 0), cached on disk by sha1(file); independent of the "
+    "other flags; the entry is indexed as a regular searchable document "
+    "in both collections"
+)
+
+# appended to the cost notes when --with-questions-chunk is active
+WITH_QUESTIONS_CHUNK_COST_NOTE = (
+    "with-questions-chunk: one extra LLM call per chunk for the synthetic "
+    "questions (inverse-HyDE chunk variant, generated after the ingest), "
+    "cached on disk by sha1(chunk key); a hit on an entry is scored as a "
+    "hit on its parent chunk"
+)
+
+# appended to the cost notes when --with-questions-merged is active
+WITH_QUESTIONS_MERGED_COST_NOTE = (
+    "with-questions-merged: one extra LLM call per chunk for the synthetic "
+    "questions (inverse-HyDE merged variant, generated after the ingest), "
+    "cached on disk by sha1(chunk key); the questions are appended to the "
+    "chunk text itself (one object per chunk, no extra entries), so the "
+    "original chunk is replaced by a rewritten entry"
+)
+
+# appended to the cost notes when the searches run in a thread pool
+# (QUERY_CONCURRENCY > 1); formatted with the pool size
+QUERY_POOL_COST_NOTE = (
+    "queries searched in a {}-thread pool (QUERY_CONCURRENCY): per-call "
+    "p50/p95 latencies may inflate from client-side contention and "
+    "queueing; the quality metrics are unaffected"
+)
+
+# appended to the cost notes when the ingests run in a thread pool
+# (INGEST_CONCURRENCY > 1); formatted with the pool size
+INGEST_POOL_COST_NOTE = (
+    "documents ingested in a {}-thread pool (INGEST_CONCURRENCY): the "
+    "per_file_seconds measured in the workers may inflate from "
+    "server-side contention; the indexed content and the quality "
+    "metrics are unaffected"
+)
 
 
 def build_report(
@@ -106,8 +183,21 @@ def build_report(
     num_queries: int,
     out_dir: str,
     dataset: str = "demo",
+    indexing: str = "both",
+    modes: list[str] | None = None,
+    repeats: int | None = None,
+    skip_ingest: bool = False,
+    keep_collections: bool = False,
     qasper_papers: int | None = None,
     cuad_contracts: int | None = None,
+    techqa_docs: int | None = None,
+    contextual: bool = False,
+    with_summary: bool = False,
+    with_questions: bool = False,
+    with_questions_chunk: bool = False,
+    with_questions_merged: bool = False,
+    query_pool: int = 1,
+    ingest_pool: int = 1,
 ) -> dict:
     corpus_meta: dict[str, dict] = {}
     tree_by_file: dict[str, int] = {}
@@ -135,7 +225,11 @@ def build_report(
     )
     flat_docs = run.flat.num_documents
     tree_docs = run.tree.num_documents
-    overhead_pct = (tree_docs - flat_docs) / flat_docs * 100.0 if flat_docs else None
+    # the memory overhead is a flat-vs-tree comparison: undefined when one
+    # of the two collections was not built (--indexing flat/tree)
+    overhead_pct = (
+        (tree_docs - flat_docs) / flat_docs * 100.0 if flat_docs and tree_docs else None
+    )
 
     cost_notes = [
         "token estimate applies to remote embedding mode only "
@@ -147,19 +241,49 @@ def build_report(
     note = DATASET_COST_NOTES.get(dataset)
     if note:
         cost_notes.append(note)
+    if with_summary:
+        cost_notes.append(WITH_SUMMARY_COST_NOTE)
+    if with_questions:
+        cost_notes.append(WITH_QUESTIONS_COST_NOTE)
+    if with_questions_chunk:
+        cost_notes.append(WITH_QUESTIONS_CHUNK_COST_NOTE)
+    if with_questions_merged:
+        cost_notes.append(WITH_QUESTIONS_MERGED_COST_NOTE)
+    if query_pool > 1:
+        cost_notes.append(QUERY_POOL_COST_NOTE.format(query_pool))
+    if ingest_pool > 1:
+        cost_notes.append(INGEST_POOL_COST_NOTE.format(ingest_pool))
 
     return {
         "meta": {
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "seed": seed,
             "dataset": dataset,
+            "indexing": indexing,
+            "modes": modes or [],
+            "repeats": repeats,
+            "skip_ingest": skip_ingest,
+            "keep_collections": keep_collections,
             "qasper_papers": qasper_papers,
             "cuad_contracts": cuad_contracts,
+            "techqa_docs": techqa_docs,
             "section_window": section_window,
             "k_list": k_list,
             "num_queries": num_queries,
             "embedding_model": embedding_model,
+            "reranker": (
+                "bge-m3-reranker"
+                if rerank or embedding_model.startswith("remote/")
+                else "none"
+            ),
             "rerank_requested": rerank,
+            "query_pool": query_pool,
+            "ingest_pool": ingest_pool,
+            "contextual": contextual,
+            "with_summary": with_summary,
+            "with_questions": with_questions,
+            "with_questions_chunk": with_questions_chunk,
+            "with_questions_merged": with_questions_merged,
             "service_url": service_url,
             "sdk_version": sdk_version,
             "run_duration_seconds": round(run.duration_seconds, 3),
@@ -304,32 +428,49 @@ def write_markdown(report: dict, out_dir: Path) -> Path:
 
     lines.append("## Cost")
     lines.append("")
-    lines.append("| | flat | tree |")
-    lines.append("|---|---|---|")
     flat_cost = report["cost"]["flat"]
     tree_cost = report["cost"]["tree"]
-    lines.append(
-        f"| documents indexed | {flat_cost['num_documents']} "
-        f"| {tree_cost['num_documents']} "
-        f"(overhead {report['cost']['memory_overhead_pct']}%) |"
-    )
-    lines.append(
-        f"| embedded texts | {flat_cost['embedded_texts']} "
-        f"| {tree_cost['embedded_texts']} |"
-    )
-    lines.append(
-        f"| ingest characters | {flat_cost['ingest_characters']} "
-        f"| {tree_cost['ingest_characters']} |"
-    )
-    lines.append(
-        f"| token estimate (chars/4) | {flat_cost['tokens_estimate_chars_over_4']} "
-        f"| {tree_cost['tokens_estimate_chars_over_4']} |"
-    )
-    ingest_flat = report["collections"]["flat"]["ingest_seconds"]
-    ingest_tree = report["collections"]["tree"]["ingest_seconds"]
-    lines.append(
-        f"| ingest wall-clock (s) | {_fmt(ingest_flat)} | {_fmt(ingest_tree)} |"
-    )
+    overhead = report["cost"]["memory_overhead_pct"]
+    tree_built = bool(report["collections"]["tree"]["name"])
+    if tree_built:
+        lines.append("| | flat | tree |")
+        lines.append("|---|---|---|")
+        tree_docs_cell = (
+            f"{tree_cost['num_documents']} (overhead {overhead}%)"
+            if overhead is not None
+            else str(tree_cost["num_documents"])
+        )
+        lines.append(
+            f"| documents indexed | {flat_cost['num_documents']} | {tree_docs_cell} |"
+        )
+        lines.append(
+            f"| embedded texts | {flat_cost['embedded_texts']} "
+            f"| {tree_cost['embedded_texts']} |"
+        )
+        lines.append(
+            f"| ingest characters | {flat_cost['ingest_characters']} "
+            f"| {tree_cost['ingest_characters']} |"
+        )
+        lines.append(
+            f"| token estimate (chars/4) | {flat_cost['tokens_estimate_chars_over_4']} "
+            f"| {tree_cost['tokens_estimate_chars_over_4']} |"
+        )
+        ingest_flat = report["collections"]["flat"]["ingest_seconds"]
+        ingest_tree = report["collections"]["tree"]["ingest_seconds"]
+        lines.append(
+            f"| ingest wall-clock (s) | {_fmt(ingest_flat)} | {_fmt(ingest_tree)} |"
+        )
+    else:
+        lines.append("| | flat |")
+        lines.append("|---|---|")
+        lines.append(f"| documents indexed | {flat_cost['num_documents']} |")
+        lines.append(f"| embedded texts | {flat_cost['embedded_texts']} |")
+        lines.append(f"| ingest characters | {flat_cost['ingest_characters']} |")
+        lines.append(
+            f"| token estimate (chars/4) | {flat_cost['tokens_estimate_chars_over_4']} |"
+        )
+        ingest_flat = report["collections"]["flat"]["ingest_seconds"]
+        lines.append(f"| ingest wall-clock (s) | {_fmt(ingest_flat)} |")
     lines.append("")
 
     lines.extend(_comparison_lines(report))
@@ -442,6 +583,7 @@ def _paper_size_lines(report: dict) -> list[str]:
 _GOLD_COVERAGE_TITLES = {
     "qasper": "## Qasper gold coverage",
     "cuad": "## Cuad gold coverage",
+    "techqa": "## TechQA gold coverage",
 }
 
 _GOLD_COVERAGE_NOTES = {
@@ -466,6 +608,21 @@ _GOLD_COVERAGE_NOTES = {
         "clauses whose spans match no indexed chunk stay in queries.json "
         "but are excluded from the quality aggregation."
     ),
+    "techqa": (
+        "> Dataset: TechQA (IBM, CDLA-Permissive 1.0) — real user "
+        "questions from the IBM support forum (910 in train+dev, 610 "
+        "answerable) over IBM enterprise IT technotes; the indexed "
+        "corpus is the 496 documents referenced as gold by those "
+        "questions (the ~28k candidate-pool documents are not indexed). "
+        "Relevance is evidence-level: one verbatim answer span per "
+        "answerable question from a single annotator (a few spans fail "
+        "even a raw substring check against the document), mapped to "
+        "chunks by normalized containment or token-level overlap "
+        "reaching 0.5 — noisier gold than qasper/cuad, so these "
+        "coverage stats are binding. Questions without a gold document "
+        "(ANSWERABLE=N) or whose spans match no indexed chunk stay in "
+        "queries.json but are excluded from the quality aggregation."
+    ),
 }
 
 
@@ -480,7 +637,12 @@ def _gold_coverage_lines(report: dict) -> list[str]:
     for key, value in gold.items():
         lines.append(f"- {key}: {value}")
     lines.append("")
-    lines.append(_GOLD_COVERAGE_NOTES[dataset])
+    # dataset variants (e.g. cuad-natural) inherit the base dataset note
+    note = _GOLD_COVERAGE_NOTES.get(dataset)
+    if note is None:
+        dataset = "cuad" if dataset.startswith("cuad") else "qasper"
+        note = _GOLD_COVERAGE_NOTES[dataset]
+    lines.append(note)
     lines.append(
         "> Nota stabilità: a parità di punteggio il motore può ordinare i "
         "chunk in modo diverso tra run (tie-break su id Typesense, massimi "

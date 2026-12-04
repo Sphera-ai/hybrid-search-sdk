@@ -20,6 +20,7 @@ TIER_GOLDEN = "golden"
 TIER_SECTION = "section"
 TIER_QASPER = "qasper"
 TIER_CUAD = "cuad"
+TIER_TECHQA = "techqa"
 
 MODE_FLAT = "flat"
 MODE_FLAT_SEM = "flat-sem"
@@ -28,7 +29,7 @@ MODE_TREE_SECTION = "tree-section"
 
 # evidence tiers: gold comes from dataset annotations (spans) rather
 # than from the query construction itself
-EVIDENCE_TIERS = frozenset({TIER_QASPER, TIER_CUAD})
+EVIDENCE_TIERS = frozenset({TIER_QASPER, TIER_CUAD, TIER_TECHQA})
 
 # metrics reported per (tier, mode); the section-only metrics are
 # applicable to a single mode each, everything else to all tiers
@@ -38,6 +39,7 @@ _TIER_MODES: dict[str, tuple[str, ...]] = {
     TIER_SECTION: (MODE_FLAT, MODE_FLAT_SEM, MODE_TREE_CHUNK, MODE_TREE_SECTION),
     TIER_QASPER: (MODE_FLAT, MODE_FLAT_SEM, MODE_TREE_CHUNK, MODE_TREE_SECTION),
     TIER_CUAD: (MODE_FLAT, MODE_FLAT_SEM, MODE_TREE_CHUNK, MODE_TREE_SECTION),
+    TIER_TECHQA: (MODE_FLAT, MODE_FLAT_SEM, MODE_TREE_CHUNK, MODE_TREE_SECTION),
 }
 
 
@@ -115,7 +117,10 @@ class QueryEval:
 
     ranked is ordered best-first; parents[i] is the section parent id of
     ranked[i] when known (tree child hits), else None. For tree-section
-    searches ranked holds parent ids directly.
+    searches ranked holds parent ids directly. summary_flags[i] is True
+    when ranked[i] is a document-summary entry (a pointer to the right
+    document, not an answer by itself); empty when the run cannot know
+    (skip-ingest) or the index holds no summaries.
     """
 
     query_id: str
@@ -125,6 +130,7 @@ class QueryEval:
     ranked: list[str]
     relevant: set[str]
     parents: list[str | None] = field(default_factory=list)
+    summary_flags: list[bool] = field(default_factory=list)
     target_section: str | None = None
     # evidence tiers only: section parents containing at least one gold
     # chunk; empty for the demo tiers (expansion falls back to
@@ -150,6 +156,9 @@ def evaluate_query(qe: QueryEval, k: int) -> dict[str, float | None]:
         "coverage": None,
         "expansion": None,
         "direct": None,
+        "hit_answer_ready": None,
+        "mrr_answer_ready": None,
+        "hit_doc_routed": None,
     }
     if qe.tier == TIER_SECTION or qe.tier in EVIDENCE_TIERS:
         values["precision"] = precision_at_k(qe.ranked, qe.relevant, k)
@@ -172,6 +181,30 @@ def evaluate_query(qe: QueryEval, k: int) -> dict[str, float | None]:
             )
         elif qe.mode == MODE_TREE_SECTION:
             values["direct"] = float(hit_at_k(qe.ranked, qe.relevant, k))
+    if qe.summary_flags:
+        # summary-pointer decomposition: a summary entry routes to the
+        # right document but does not answer by itself, so the
+        # answer-ready metrics skip summary positions and the doc-routed
+        # metric counts the queries whose first gold IS the summary (the
+        # ones that need the summary -> chunk expansion to answer)
+        ready_rank = next(
+            (
+                position
+                for position, (key, is_summary) in enumerate(
+                    zip(qe.ranked, qe.summary_flags), start=1
+                )
+                if not is_summary and key in qe.relevant
+            ),
+            None,
+        )
+        values["hit_answer_ready"] = float(ready_rank is not None and ready_rank <= k)
+        values["mrr_answer_ready"] = (
+            1.0 / ready_rank if ready_rank is not None and ready_rank <= k else None
+        )
+        first = first_relevant_rank(qe.ranked, qe.relevant)
+        values["hit_doc_routed"] = float(
+            first is not None and first <= k and qe.summary_flags[first - 1]
+        )
     return values
 
 

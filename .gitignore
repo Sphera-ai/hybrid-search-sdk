@@ -168,3 +168,9 @@ cython_debug/
 #*tests/*
 
 pdf/
+
+# eval: dataset downloads + LLM-generated caches (all machine-generated
+# and re-derivable: raw corpora, summary, questions, contextual notes)
+eval/data/cache/
+
+AGENTS.md

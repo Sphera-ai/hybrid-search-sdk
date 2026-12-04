@@ -61,6 +61,9 @@ class Preprocessing(BaseModel):
     # parents (section_window chunks per parent) indexed alongside them
     build_tree: bool = False
     section_window: int = 3
+    # contextual chunk annotation: prepend an LLM-generated situational note
+    # to each chunk before embedding/BM25 (section parents stay unannotated)
+    contextual: bool = False
 
 
 class DocumentInformations(BaseModel):
